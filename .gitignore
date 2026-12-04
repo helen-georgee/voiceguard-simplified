@@ -1,11 +1,6 @@
 node_modules
-dist
-.env
-postgres-data
-*.pdf
-!README.md
 .next
+.env
+api/data
 *.log
 *.tsbuildinfo
-apps/api/scripts/test_*.js
-apps/api/scripts/test_ai_auditor.ts

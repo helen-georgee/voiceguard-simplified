@@ -1,19 +1,14 @@
 {
-  "name": "voiceguard-ai",
+  "name": "voiceguard",
   "private": true,
-  "packageManager": "npm@10.2.4",
   "workspaces": [
-    "apps/*",
-    "libs/*",
-    "packages/*"
+    "api",
+    "web"
   ],
   "scripts": {
-    "dev": "turbo run dev",
-    "build": "turbo run build",
-    "lint": "turbo run lint",
-    "test": "turbo run test"
-  },
-  "devDependencies": {
-    "turbo": "latest"
+    "dev": "node dev.js",
+    "build": "npm run build --workspace=web",
+    "start:api": "npm run start --workspace=api",
+    "start:web": "npm run start --workspace=web"
   }
 }
