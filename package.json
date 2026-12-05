@@ -8,6 +8,9 @@
   "scripts": {
     "dev": "node dev.js",
     "build": "npm run build --workspace=web",
+    "test": "node --test tests/*.test.js",
+    "migrate": "npm run migrate --workspace=api",
+    "seed": "npm run seed --workspace=api",
     "start:api": "npm run start --workspace=api",
     "start:web": "npm run start --workspace=web"
   }

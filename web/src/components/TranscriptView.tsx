@@ -13,6 +13,7 @@ interface TranscriptViewProps {
   transcript?: TranscriptPayload;
   notes: CallNote[];
   currentTime: number;
+  canEdit: boolean;
   onSeek: (seconds: number) => void;
   onAddNote: (timestampMs: number, text: string) => Promise<void>;
 }
@@ -21,6 +22,7 @@ export function TranscriptView({
   transcript,
   notes,
   currentTime,
+  canEdit,
   onSeek,
   onAddNote,
 }: TranscriptViewProps) {
@@ -70,8 +72,8 @@ export function TranscriptView({
 
   if (!transcript) {
     return (
-      <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-slate-400">
-        No transcript available
+      <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-slate-500">
+        Transcript is processing or unavailable.
       </div>
     );
   }
@@ -80,17 +82,18 @@ export function TranscriptView({
     <div className="bg-white border border-slate-200 rounded-xl shadow-sm flex flex-col h-full overflow-hidden">
       <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <MessageSquare size={16} className="text-blue-600" />
+          <MessageSquare size={16} className="text-blue-700" />
           <div>
             <h3 className="text-sm font-bold text-slate-900">Call Transcript</h3>
-            <p className="text-[11px] text-slate-400">
+            <p className="text-[11px] text-slate-500">
               {turns.length} turns · {transcript.sttProvider}
             </p>
           </div>
         </div>
         <button
+          type="button"
           onClick={exportVtt}
-          className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-200 rounded-lg hover:bg-slate-50"
+          className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-300 rounded-lg hover:bg-slate-50"
         >
           <Download size={13} />
           Export .vtt
@@ -100,48 +103,59 @@ export function TranscriptView({
       <div className="flex-1 overflow-y-auto p-3 space-y-2">
         {turns.map((turn, i) => {
           const active = currentTime * 1000 >= turn.startMs && currentTime * 1000 <= turn.endMs;
-          const turnNotes = notes.filter((n) => n.timestamp === turn.startMs);
+          const turnNotes = notes.filter((n) => n.timestamp_ms === turn.startMs);
 
           return (
             <div
               key={i}
+              role="button"
+              tabIndex={0}
               onClick={() => onSeek(turn.startMs / 1000)}
-              className={`p-3 rounded-lg cursor-pointer transition-colors ${
-                active ? 'bg-blue-50 border border-blue-100' : 'hover:bg-slate-50'
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onSeek(turn.startMs / 1000);
+                }
+              }}
+              className={`p-3 rounded-lg cursor-pointer transition-colors focus:outline-none focus:ring-2 focus:ring-blue-600 ${
+                active ? 'bg-blue-50 border border-blue-200' : 'hover:bg-slate-50'
               }`}
             >
               <div className="flex items-center justify-between mb-1">
                 <div className="flex items-center gap-2">
                   <span
                     className={`text-[10px] font-bold tracking-wider ${
-                      turn.speaker === 'AGENT' ? 'text-blue-600' : 'text-orange-600'
+                      turn.speaker === 'AGENT' ? 'text-blue-700' : 'text-orange-700'
                     }`}
                   >
                     {turn.speaker}
                   </span>
-                  <span className="text-[11px] font-mono text-slate-400">
+                  <span className="text-[11px] font-mono text-slate-500">
                     {formatTime(turn.startMs / 1000)}
                   </span>
                 </div>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setAddingAtMs(turn.startMs);
-                  }}
-                  className="text-[11px] text-slate-400 hover:text-blue-600 flex items-center gap-1"
-                >
-                  <Plus size={12} /> Note
-                </button>
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setAddingAtMs(turn.startMs);
+                    }}
+                    className="text-[11px] text-slate-600 hover:text-blue-700 flex items-center gap-1"
+                  >
+                    <Plus size={12} /> Note
+                  </button>
+                )}
               </div>
 
               <p className="text-sm text-slate-800 leading-relaxed">{turn.text}</p>
 
-              {turnNotes.map((note, idx) => (
+              {turnNotes.map((note) => (
                 <div
-                  key={idx}
-                  className="mt-2 px-3 py-1.5 bg-amber-50 border border-amber-200 rounded text-xs text-amber-900"
+                  key={note.id}
+                  className="mt-2 px-3 py-1.5 bg-amber-50 border border-amber-200 rounded text-xs text-amber-950"
                 >
-                  {note.text}
+                  <span className="font-semibold">{note.author_name || 'Auditor'}:</span> {note.text}
                 </div>
               ))}
 
@@ -153,17 +167,19 @@ export function TranscriptView({
                     onChange={(e) => setNoteInput(e.target.value)}
                     onKeyDown={(e) => e.key === 'Enter' && submitNote()}
                     placeholder="Add audit note..."
-                    className="flex-1 px-2.5 py-1.5 text-xs border border-slate-200 rounded-md"
+                    className="flex-1 px-2.5 py-1.5 text-xs border border-slate-300 rounded-md"
                   />
                   <button
+                    type="button"
                     onClick={submitNote}
-                    className="px-3 py-1.5 text-xs font-medium bg-blue-600 text-white rounded-md"
+                    className="px-3 py-1.5 text-xs font-medium bg-blue-700 text-white rounded-md"
                   >
                     Save
                   </button>
                   <button
+                    type="button"
                     onClick={() => setAddingAtMs(null)}
-                    className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-md"
+                    className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-md"
                   >
                     Cancel
                   </button>

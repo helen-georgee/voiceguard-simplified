@@ -1,29 +1,33 @@
 import fs from 'fs';
 import path from 'path';
 
-const FALLBACK_TRANSCRIPT = {
+export const SAMPLE_TRANSCRIPT = {
   fullText:
-    'Hello, VoiceGuard support. My name is Alex. Could I please get your email address for the account? Yes it is demo@test.com. Perfect, your booking is confirmed. Thank you for calling, have a great day!',
+    'Hello, VoiceGuard support. My name is Alex. This call is recorded for quality assurance. Could I please get your email address for the account? Yes it is demo@test.com. Perfect, your booking is confirmed. Thank you for calling, have a great day!',
   words: [
-    { word: 'Hello,', startMs: 500, endMs: 1000, speaker: 0 },
-    { word: 'VoiceGuard', startMs: 1100, endMs: 1500, speaker: 0 },
-    { word: 'support.', startMs: 1600, endMs: 2000, speaker: 0 },
-    { word: 'My', startMs: 2100, endMs: 2300, speaker: 0 },
-    { word: 'name', startMs: 2400, endMs: 2600, speaker: 0 },
-    { word: 'is', startMs: 2700, endMs: 2800, speaker: 0 },
-    { word: 'Alex.', startMs: 2900, endMs: 3500, speaker: 0 },
-    { word: 'Could', startMs: 4000, endMs: 4300, speaker: 0 },
-    { word: 'I', startMs: 4400, endMs: 4500, speaker: 0 },
-    { word: 'get', startMs: 4600, endMs: 4800, speaker: 0 },
-    { word: 'your', startMs: 4900, endMs: 5100, speaker: 0 },
-    { word: 'email?', startMs: 5200, endMs: 6500, speaker: 0 },
-    { word: 'Yes', startMs: 8000, endMs: 8500, speaker: 1 },
-    { word: 'it', startMs: 8600, endMs: 8800, speaker: 1 },
-    { word: 'is', startMs: 8900, endMs: 9000, speaker: 1 },
-    { word: 'demo@test.com.', startMs: 9100, endMs: 11000, speaker: 1 },
-    { word: 'Perfect,', startMs: 12000, endMs: 12500, speaker: 0 },
-    { word: 'thank', startMs: 13000, endMs: 13500, speaker: 0 },
-    { word: 'you.', startMs: 13600, endMs: 14000, speaker: 0 },
+    { word: 'Hello,', startMs: 500, endMs: 900, speaker: 0 },
+    { word: 'VoiceGuard', startMs: 950, endMs: 1400, speaker: 0 },
+    { word: 'support.', startMs: 1450, endMs: 1900, speaker: 0 },
+    { word: 'My', startMs: 2000, endMs: 2200, speaker: 0 },
+    { word: 'name', startMs: 2250, endMs: 2500, speaker: 0 },
+    { word: 'is', startMs: 2550, endMs: 2700, speaker: 0 },
+    { word: 'Alex.', startMs: 2750, endMs: 3300, speaker: 0 },
+    { word: 'This', startMs: 3500, endMs: 3750, speaker: 0 },
+    { word: 'call', startMs: 3800, endMs: 4050, speaker: 0 },
+    { word: 'is', startMs: 4100, endMs: 4250, speaker: 0 },
+    { word: 'recorded.', startMs: 4300, endMs: 4900, speaker: 0 },
+    { word: 'Could', startMs: 5100, endMs: 5400, speaker: 0 },
+    { word: 'I', startMs: 5450, endMs: 5550, speaker: 0 },
+    { word: 'get', startMs: 5600, endMs: 5800, speaker: 0 },
+    { word: 'your', startMs: 5850, endMs: 6100, speaker: 0 },
+    { word: 'email?', startMs: 6150, endMs: 6800, speaker: 0 },
+    { word: 'Yes', startMs: 8000, endMs: 8400, speaker: 1 },
+    { word: 'it', startMs: 8450, endMs: 8650, speaker: 1 },
+    { word: 'is', startMs: 8700, endMs: 8900, speaker: 1 },
+    { word: 'demo@test.com.', startMs: 8950, endMs: 10800, speaker: 1 },
+    { word: 'Perfect,', startMs: 11800, endMs: 12300, speaker: 0 },
+    { word: 'thank', startMs: 12500, endMs: 12900, speaker: 0 },
+    { word: 'you.', startMs: 12950, endMs: 13400, speaker: 0 },
   ],
   sttProvider: 'MOCK',
   language: 'en',
@@ -33,8 +37,7 @@ const FALLBACK_TRANSCRIPT = {
 export async function transcribeAudio(filePath) {
   const apiKey = process.env.DEEPGRAM_API_KEY;
   if (!apiKey) {
-    console.warn('[STT] DEEPGRAM_API_KEY missing — using sample transcript');
-    return FALLBACK_TRANSCRIPT;
+    return SAMPLE_TRANSCRIPT;
   }
 
   try {
@@ -42,22 +45,19 @@ export async function transcribeAudio(filePath) {
     const ext = path.extname(filePath).toLowerCase();
     const contentType = ext === '.wav' ? 'audio/wav' : ext === '.m4a' ? 'audio/mp4' : 'audio/mpeg';
 
-    const url =
-      'https://api.deepgram.com/v1/listen?model=nova-2&smart_format=true&words=true&diarize=true';
-
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        Authorization: `Token ${apiKey}`,
-        'Content-Type': contentType,
+    const res = await fetch(
+      'https://api.deepgram.com/v1/listen?model=nova-2&smart_format=true&words=true&diarize=true',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Token ${apiKey}`,
+          'Content-Type': contentType,
+        },
+        body: audioBuffer,
       },
-      body: audioBuffer,
-    });
+    );
 
-    if (!res.ok) {
-      throw new Error(`Deepgram HTTP ${res.status}: ${await res.text()}`);
-    }
-
+    if (!res.ok) throw new Error(`Deepgram HTTP ${res.status}`);
     const data = await res.json();
     const channel = data?.results?.channels?.[0];
     const alt = channel?.alternatives?.[0];
@@ -78,7 +78,7 @@ export async function transcribeAudio(filePath) {
     };
   } catch (err) {
     console.error('[STT] Deepgram failed, using fallback:', err.message);
-    return FALLBACK_TRANSCRIPT;
+    return SAMPLE_TRANSCRIPT;
   }
 }
 
@@ -96,21 +96,22 @@ export async function auditTranscript(fullText, rules) {
 
   const lower = (fullText || '').toLowerCase();
   return rules.map((rule) => {
-    const phrase = (rule.requiredPhrase || '').toLowerCase().trim();
+    const required = rule.required_phrase ?? rule.requiredPhrase ?? '';
+    const phrase = required.toLowerCase().trim();
     const passed = phrase ? lower.includes(phrase) : false;
     return {
       ruleId: rule.id,
       status: passed ? 'PASSED' : 'FAILED',
       reason: passed
-        ? `Matched required phrase "${rule.requiredPhrase}"`
-        : `Missing required phrase "${rule.requiredPhrase}"`,
+        ? `Matched required phrase "${required}"`
+        : `Missing required phrase "${required}"`,
     };
   });
 }
 
 async function runAiAudit(apiKey, fullText, rules) {
   const rulesText = rules
-    .map((r) => `- ruleId: "${r.id}", name: "${r.name}", requirement: "${r.description || r.requiredPhrase}"`)
+    .map((r) => `- ruleId: "${r.id}", name: "${r.name}", requirement: "${r.description || r.required_phrase}"`)
     .join('\n');
 
   const models = [
@@ -133,12 +134,9 @@ async function runAiAudit(apiKey, fullText, rules) {
             {
               role: 'system',
               content:
-                'You are a call-center compliance auditor. Evaluate each rule semantically (e.g. phone or email satisfies contact verification). Respond with ONLY a JSON array: [{"ruleId":"...","status":"PASSED"|"FAILED","reason":"..."}].',
+                'You are a call-center compliance auditor. Evaluate each rule semantically. Respond with ONLY a JSON array: [{"ruleId":"...","status":"PASSED"|"FAILED","reason":"..."}].',
             },
-            {
-              role: 'user',
-              content: `TRANSCRIPT:\n"${fullText}"\n\nRULES:\n${rulesText}`,
-            },
+            { role: 'user', content: `TRANSCRIPT:\n"${fullText}"\n\nRULES:\n${rulesText}` },
           ],
         }),
       });
@@ -165,22 +163,20 @@ async function runAiAudit(apiKey, fullText, rules) {
 }
 
 /** Single shared scoring helper for initial audit, overrides, and final submission. */
-export function calculateScore(rules, aiResults = [], overrides = {}) {
+export function calculateScore(rows) {
   let earned = 0;
   let total = 0;
   let isAutomaticFail = false;
 
-  for (const rule of rules) {
-    const pts = Number(rule.points) || 0;
+  for (const row of rows) {
+    const pts = Number(row.points) || 0;
     total += pts;
+    const finalStatus = row.override_status || row.ai_status || row.status || 'FAILED';
+    const isCritical = Boolean(row.is_critical_fail ?? row.isCriticalFail);
 
-    const override = overrides[rule.id];
-    const auto = aiResults.find((r) => r.ruleId === rule.id);
-    const status = override?.status || auto?.status || 'FAILED';
-
-    if (status === 'PASSED') {
+    if (finalStatus === 'PASSED') {
       earned += pts;
-    } else if (status === 'FAILED' && rule.isCriticalFail) {
+    } else if (finalStatus === 'FAILED' && isCritical) {
       isAutomaticFail = true;
     }
   }

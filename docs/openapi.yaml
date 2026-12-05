@@ -1,0 +1,115 @@
+openapi: 3.0.3
+info:
+  title: VoiceGuard Compliance Auditing API
+  version: 1.0.0
+  description: REST API v1 for call-center audio auditing, RBAC, and compliance rules.
+servers:
+  - url: http://localhost:3001
+paths:
+  /api/health:
+    get:
+      summary: Service & PostgreSQL health check
+      responses:
+        '200': { description: Healthy }
+  /api/v1/auth/register:
+    post:
+      summary: Register a new VIEWER account
+      responses:
+        '201': { description: Created with access & refresh tokens }
+        '409': { description: Email already exists }
+  /api/v1/auth/login:
+    post:
+      summary: Authenticate user and issue JWT + refresh token
+      responses:
+        '200': { description: Authenticated }
+        '401': { description: Invalid credentials }
+  /api/v1/auth/refresh:
+    post:
+      summary: Rotate refresh token and issue new access token
+      responses:
+        '200': { description: Rotated }
+        '401': { description: Invalid or revoked refresh token }
+  /api/v1/auth/logout:
+    post:
+      summary: Revoke refresh token
+      responses:
+        '200': { description: Logged out }
+  /api/v1/calls:
+    get:
+      summary: List calls with server-side pagination and multi-criteria filtering
+      parameters:
+        - { name: page, in: query, schema: { type: integer } }
+        - { name: limit, in: query, schema: { type: integer } }
+        - { name: search, in: query, schema: { type: string } }
+        - { name: riskLevel, in: query, schema: { type: string, enum: [ALL, LOW, MEDIUM, HIGH] } }
+        - { name: status, in: query, schema: { type: string } }
+      responses:
+        '200': { description: Paginated call list }
+  /api/v1/calls/analytics:
+    get:
+      summary: Aggregated dashboard metrics, score trends, and rule pass rates
+      responses:
+        '200': { description: Analytics payload }
+  /api/v1/calls/upload:
+    post:
+      summary: Upload audio file and queue background transcription + AI audit job (ADMIN, AUDITOR)
+      responses:
+        '202': { description: Queued }
+        '403': { description: Forbidden }
+  /api/v1/calls/{id}:
+    get:
+      summary: Get call transcript, normalized rule results, notes, and job status
+      responses:
+        '200': { description: Workspace payload }
+    delete:
+      summary: Delete a call record (ADMIN only)
+      responses:
+        '200': { description: Deleted }
+  /api/v1/calls/{id}/override:
+    post:
+      summary: Override a compliance rule result (ADMIN, AUDITOR)
+      responses:
+        '200': { description: Updated call score and risk }
+  /api/v1/calls/{id}/notes:
+    post:
+      summary: Add a timestamped auditor note (ADMIN, AUDITOR)
+      responses:
+        '201': { description: Note created }
+  /api/v1/calls/{id}/submit:
+    post:
+      summary: Finalize and submit call audit (ADMIN, AUDITOR)
+      responses:
+        '200': { description: Completed }
+  /api/v1/rules:
+    get:
+      summary: List active compliance rules
+      responses:
+        '200': { description: Rule list }
+    post:
+      summary: Create compliance rule (ADMIN only)
+      responses:
+        '201': { description: Created }
+  /api/v1/rules/{id}:
+    put:
+      summary: Update compliance rule (ADMIN only)
+      responses:
+        '200': { description: Updated }
+    delete:
+      summary: Delete compliance rule (ADMIN only)
+      responses:
+        '200': { description: Deleted }
+  /api/v1/users:
+    get:
+      summary: List all users (ADMIN only)
+      responses:
+        '200': { description: User list }
+  /api/v1/users/{id}/role:
+    patch:
+      summary: Update user role (ADMIN only)
+      responses:
+        '200': { description: Updated }
+  /api/v1/logs:
+    get:
+      summary: Paginated system activity logs (ADMIN only)
+      responses:
+        '200': { description: Paginated logs }
