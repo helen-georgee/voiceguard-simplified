@@ -284,6 +284,10 @@ async function renderDashboard() {
       errEl.textContent = 'Please select an audio file.';
       return;
     }
+    if (file.size > 4 * 1024 * 1024) {
+      errEl.textContent = 'File must be under 4 MB.';
+      return;
+    }
     const btn = document.getElementById('uploadBtn');
     btn.disabled = true;
     btn.textContent = 'Uploading...';
@@ -449,6 +453,14 @@ async function renderWorkspaceDetail(id) {
     })
     .join('');
 
+  const accessToken = localStorage.getItem(TOKEN_KEYS.access) || '';
+  const audioSrc = call.audio_url?.startsWith('api/')
+    ? `/${call.audio_url}?token=${encodeURIComponent(accessToken)}`
+    : `/${call.audio_url}`;
+  const transcriptNotice = call.transcript?.error
+    ? `<div class="alert-error">${esc(call.transcript.error)}</div>`
+    : '';
+
   renderShell(
     '/workspace',
     `
@@ -464,14 +476,15 @@ async function renderWorkspaceDetail(id) {
     </div>
 
     <div class="card" style="margin-bottom:16px;">
-      <audio id="audioEl" controls src="/${esc(call.audio_url)}" style="width:100%;"></audio>
+      <audio id="audioEl" controls src="${esc(audioSrc)}" style="width:100%;"></audio>
     </div>
 
     <div class="grid-ws">
       <div class="card" style="max-height:540px;overflow-y:auto;">
         <h2 class="card-title">Call Transcript</h2>
         <p class="card-sub">Click any turn to jump playback to that timestamp</p>
-        ${turnsHtml || '<p style="color:var(--muted);font-size:13px;">Transcript processing or unavailable.</p>'}
+        ${transcriptNotice}
+        ${turnsHtml || (!transcriptNotice ? '<p style="color:var(--muted);font-size:13px;">Transcript processing or unavailable.</p>' : '')}
       </div>
       <div class="card">
         <h2 class="card-title">Compliance Checklist</h2>

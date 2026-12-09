@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { ForbiddenException } from '@nestjs/common';
 
 const require = createRequire(import.meta.url);
-const { auditTranscript, calculateScore, SAMPLE_TRANSCRIPT } = require('../dist/src/common/audit.helpers');
+const { auditTranscript, calculateScore, SAMPLE_TRANSCRIPT, transcribeAudio } = require('../dist/src/common/audit.helpers');
 const { sanitizeValue } = require('../dist/src/common/security');
 const { AllExceptionsFilter } = require('../dist/src/common/http-exception.filter');
 
@@ -52,6 +52,16 @@ test('auditTranscript performs case-insensitive phrase matching fallback', async
   const results = await auditTranscript(SAMPLE_TRANSCRIPT.fullText, rules);
   assert.equal(results[0].status, 'PASSED');
   assert.equal(results[1].status, 'FAILED');
+});
+
+test('transcribeAudio does not return fake Alex transcript when DEEPGRAM_API_KEY is unset', async () => {
+  const prev = process.env.DEEPGRAM_API_KEY;
+  delete process.env.DEEPGRAM_API_KEY;
+  const res = await transcribeAudio(Buffer.from('fake-audio'), 'audio/mpeg');
+  assert.equal(res.sttProvider, 'UNCONFIGURED');
+  assert.equal(res.fullText, '');
+  assert.ok(res.error.includes('DEEPGRAM_API_KEY'));
+  if (prev) process.env.DEEPGRAM_API_KEY = prev;
 });
 
 test('sanitizeValue strips nested HTML and script tags recursively', () => {

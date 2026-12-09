@@ -11,28 +11,25 @@ import {
   Post,
   Query,
   Req,
+  Res,
   UploadedFile,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { diskStorage } from 'multer';
+import { memoryStorage } from 'multer';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { Response } from 'express';
 import { DbService } from '../common/db.service';
 import { JwtAuthGuard, Roles, RolesGuard } from '../common/auth.guard';
 import { auditTranscript, calculateScore, transcribeAudio } from '../common/audit.helpers';
 
-const UPLOADS_DIR = process.env.VERCEL
-  ? '/tmp/uploads'
-  : path.join(process.cwd(), 'public', 'uploads');
-
 @Controller('api/v1/calls')
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class CallsController {
-  constructor(@Inject(DbService) private readonly db: DbService) {
-    if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-  }
+  constructor(@Inject(DbService) private readonly db: DbService) {}
 
   private async recomputeCallScore(callId: string) {
     const { rows } = await this.db.query(
@@ -44,18 +41,21 @@ export class CallsController {
     );
     const { score, riskLevel, isAutomaticFail } = calculateScore(rows);
     const updated = await this.db.query(
-      `UPDATE calls SET score = $1, risk_level = $2, is_automatic_fail = $3 WHERE id = $4 RETURNING *`,
+      `UPDATE calls
+       SET score = $1, risk_level = $2, is_automatic_fail = $3
+       WHERE id = $4
+       RETURNING id, external_id, agent_name, audio_url, status, score, risk_level, is_automatic_fail, transcript, submitted_at, created_at`,
       [score, riskLevel, isAutomaticFail, callId],
     );
     return updated.rows[0];
   }
 
-  private async processCallInBackground(callId: string, filePath: string) {
+  private async processCallInBackground(callId: string, audioBuffer: Buffer, mimeType: string) {
     try {
       await this.db.query(`UPDATE audit_jobs SET status = 'PROCESSING', started_at = NOW() WHERE call_id = $1`, [callId]);
       await this.db.query(`UPDATE calls SET status = 'PROCESSING' WHERE id = $1`, [callId]);
 
-      const transcript = await transcribeAudio(filePath);
+      const transcript = await transcribeAudio(audioBuffer, mimeType);
       const { rows: rules } = await this.db.query(
         'SELECT * FROM checklist_rules WHERE is_active = TRUE ORDER BY created_at ASC',
       );
@@ -80,7 +80,7 @@ export class CallsController {
         };
       });
       const { score, riskLevel, isAutomaticFail } = calculateScore(scoredRows);
-      const finalStatus = riskLevel === 'HIGH' ? 'NEEDS_REVIEW' : 'AUDITED';
+      const finalStatus = transcript.error ? 'NEEDS_REVIEW' : riskLevel === 'HIGH' ? 'NEEDS_REVIEW' : 'AUDITED';
 
       const { rows: updatedCalls } = await this.db.query(
         `UPDATE calls
@@ -90,7 +90,10 @@ export class CallsController {
         [JSON.stringify(transcript), score, riskLevel, isAutomaticFail, finalStatus, callId],
       );
 
-      await this.db.query(`UPDATE audit_jobs SET status = 'COMPLETED', completed_at = NOW() WHERE call_id = $1`, [callId]);
+      await this.db.query(
+        `UPDATE audit_jobs SET status = $1, error_message = $2, completed_at = NOW() WHERE call_id = $3`,
+        [transcript.error ? 'FAILED' : 'COMPLETED', transcript.error || null, callId],
+      );
 
       const call = updatedCalls[0];
       this.db.broadcast({
@@ -207,31 +210,24 @@ export class CallsController {
   @Roles('ADMIN', 'AUDITOR')
   @UseInterceptors(
     FileInterceptor('file', {
-      storage: diskStorage({
-        destination: (_req, _file, cb) => {
-          if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-          cb(null, UPLOADS_DIR);
-        },
-        filename: (_req, file, cb) => {
-          const ext = path.extname(file.originalname) || '.mp3';
-          cb(null, `call-${Date.now()}${ext}`);
-        },
-      }),
-      limits: { fileSize: 25 * 1024 * 1024 },
+      storage: memoryStorage(),
+      limits: { fileSize: 4 * 1024 * 1024 },
     }),
   )
   async upload(@UploadedFile() file: Express.Multer.File, @Body() body: { agentName?: string }, @Req() req: any) {
     if (!file) throw new BadRequestException('Audio file is required');
 
+    const callId = crypto.randomUUID();
     const agentName = (body?.agentName || '').trim() || 'Agent';
     const externalId = `CALL-${Date.now().toString().slice(-5)}`;
-    const audioUrl = process.env.VERCEL ? 'uploads/sample.mp3' : `uploads/${file.filename}`;
+    const audioUrl = `api/v1/calls/${callId}/audio`;
+    const mimeType = file.mimetype || 'audio/mpeg';
 
     const { rows } = await this.db.query(
-      `INSERT INTO calls (external_id, agent_name, uploaded_by, audio_url, status)
-       VALUES ($1, $2, $3, $4, 'QUEUED')
+      `INSERT INTO calls (id, external_id, agent_name, uploaded_by, audio_url, audio_data, audio_mime, status)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 'QUEUED')
        RETURNING id, external_id, agent_name, audio_url, status, score, risk_level, created_at`,
-      [externalId, agentName, req.user.id, audioUrl],
+      [callId, externalId, agentName, req.user.id, audioUrl, file.buffer, mimeType],
     );
     const call = rows[0];
 
@@ -243,17 +239,60 @@ export class CallsController {
     );
 
     if (process.env.VERCEL) {
-      await this.processCallInBackground(call.id, file.path);
+      await this.processCallInBackground(call.id, file.buffer, mimeType);
     } else {
-      setImmediate(() => this.processCallInBackground(call.id, file.path));
+      setImmediate(() => this.processCallInBackground(call.id, file.buffer, mimeType));
     }
 
     return { ...call, score: Number(call.score) };
   }
 
+  @Get(':id/audio')
+  async streamAudio(@Param('id') id: string, @Req() req: any, @Res() res: Response) {
+    const { rows } = await this.db.query(
+      'SELECT audio_url, audio_data, audio_mime FROM calls WHERE id = $1',
+      [id],
+    );
+    if (rows.length === 0) throw new NotFoundException('Call not found');
+
+    let buffer: Buffer;
+    let mimeType = rows[0].audio_mime || 'audio/mpeg';
+
+    if (rows[0].audio_data) {
+      buffer = Buffer.isBuffer(rows[0].audio_data) ? rows[0].audio_data : Buffer.from(rows[0].audio_data);
+    } else {
+      const fallbackPath = path.join(process.cwd(), 'public', 'uploads', 'sample.mp3');
+      if (!fs.existsSync(fallbackPath)) throw new NotFoundException('Audio file not found');
+      buffer = fs.readFileSync(fallbackPath);
+    }
+
+    const total = buffer.length;
+    const range = req.headers?.range;
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Content-Type', mimeType);
+
+    if (range) {
+      const [startStr, endStr] = range.replace(/bytes=/, '').split('-');
+      const start = parseInt(startStr, 10) || 0;
+      const end = endStr ? Math.min(total - 1, parseInt(endStr, 10)) : total - 1;
+      const chunk = buffer.subarray(start, end + 1);
+      res.status(206);
+      res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+      res.setHeader('Content-Length', String(chunk.length));
+      return res.send(chunk);
+    }
+
+    res.setHeader('Content-Length', String(total));
+    return res.send(buffer);
+  }
+
   @Get(':id')
   async detail(@Param('id') id: string) {
-    const callRes = await this.db.query('SELECT * FROM calls WHERE id = $1', [id]);
+    const callRes = await this.db.query(
+      `SELECT id, external_id, agent_name, uploaded_by, audio_url, status, score, risk_level, is_automatic_fail, transcript, submitted_at, created_at
+       FROM calls WHERE id = $1`,
+      [id],
+    );
     if (callRes.rows.length === 0) throw new NotFoundException('Call not found');
 
     const resultsRes = await this.db.query(
@@ -356,7 +395,10 @@ export class CallsController {
 
     await this.recomputeCallScore(id);
     const { rows } = await this.db.query(
-      `UPDATE calls SET status = 'COMPLETED', submitted_at = NOW() WHERE id = $1 RETURNING *`,
+      `UPDATE calls
+       SET status = 'COMPLETED', submitted_at = NOW()
+       WHERE id = $1
+       RETURNING id, external_id, agent_name, audio_url, status, score, risk_level, is_automatic_fail, transcript, submitted_at, created_at`,
       [id],
     );
 
@@ -372,19 +414,13 @@ export class CallsController {
   @Delete(':id')
   @Roles('ADMIN')
   async remove(@Param('id') id: string, @Req() req: any) {
-    const { rows } = await this.db.query('DELETE FROM calls WHERE id = $1 RETURNING id, external_id, audio_url', [id]);
+    const { rows } = await this.db.query('DELETE FROM calls WHERE id = $1 RETURNING id, external_id', [id]);
     if (rows.length === 0) throw new NotFoundException('Call not found');
-
-    const deleted = rows[0];
-    if (deleted.audio_url?.startsWith('uploads/') && deleted.audio_url !== 'uploads/sample.mp3') {
-      const filePath = path.join(UPLOADS_DIR, path.basename(deleted.audio_url));
-      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-    }
 
     await this.db.query(
       `INSERT INTO activity_logs (user_id, action, entity_type, entity_id, details)
        VALUES ($1, 'CALL_DELETED', 'CALL', $2, $3)`,
-      [req.user.id, deleted.id, `Deleted call ${deleted.external_id}`],
+      [req.user.id, rows[0].id, `Deleted call ${rows[0].external_id}`],
     );
 
     return { success: true };

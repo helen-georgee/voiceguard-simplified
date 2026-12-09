@@ -140,7 +140,7 @@ export function createInMemoryPool() {
         const sliced = filtered.slice(offset, offset + limit);
         return { rows: sliced, rowCount: sliced.length };
       }
-      if (q.startsWith('SELECT * FROM calls WHERE id =')) {
+      if (q.startsWith('SELECT id, external_id, agent_name, uploaded_by') || q.startsWith('SELECT * FROM calls WHERE id =')) {
         const rows = state.calls.filter((c) => c.id === params[0]);
         return { rows, rowCount: rows.length };
       }

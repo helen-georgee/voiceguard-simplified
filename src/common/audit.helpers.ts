@@ -4,16 +4,28 @@ import { SAMPLE_TRANSCRIPT } from '../db/seed';
 
 export { SAMPLE_TRANSCRIPT };
 
-export async function transcribeAudio(filePath: string) {
+export async function transcribeAudio(source: string | Buffer, mimeType = 'audio/mpeg') {
   const apiKey = process.env.DEEPGRAM_API_KEY;
   if (!apiKey) {
-    return SAMPLE_TRANSCRIPT;
+    return {
+      fullText: '',
+      words: [],
+      sttProvider: 'UNCONFIGURED',
+      error: 'DEEPGRAM_API_KEY is not configured in environment variables.',
+    };
   }
 
   try {
-    const audioBuffer = fs.readFileSync(filePath);
-    const ext = path.extname(filePath).toLowerCase();
-    const contentType = ext === '.wav' ? 'audio/wav' : ext === '.m4a' ? 'audio/mp4' : 'audio/mpeg';
+    let audioBuffer: Buffer;
+    let contentType = mimeType || 'audio/mpeg';
+
+    if (Buffer.isBuffer(source)) {
+      audioBuffer = source;
+    } else {
+      audioBuffer = fs.readFileSync(source);
+      const ext = path.extname(source).toLowerCase();
+      contentType = ext === '.wav' ? 'audio/wav' : ext === '.m4a' ? 'audio/mp4' : 'audio/mpeg';
+    }
 
     const res = await fetch(
       'https://api.deepgram.com/v1/listen?model=nova-2&smart_format=true&words=true&diarize=true',
@@ -23,11 +35,15 @@ export async function transcribeAudio(filePath: string) {
           Authorization: `Token ${apiKey}`,
           'Content-Type': contentType,
         },
-        body: audioBuffer,
+        body: new Uint8Array(audioBuffer),
       },
     );
 
-    if (!res.ok) throw new Error(`Deepgram HTTP ${res.status}`);
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`Deepgram HTTP ${res.status}${errText ? `: ${errText.slice(0, 120)}` : ''}`);
+    }
+
     const data: any = await res.json();
     const channel = data?.results?.channels?.[0];
     const alt = channel?.alternatives?.[0];
@@ -47,12 +63,25 @@ export async function transcribeAudio(filePath: string) {
       language: channel?.detected_language || 'en',
     };
   } catch (err: any) {
-    console.error('[STT] Deepgram failed, using fallback:', err.message);
-    return SAMPLE_TRANSCRIPT;
+    console.error('[STT] Deepgram failed:', err.message);
+    return {
+      fullText: '',
+      words: [],
+      sttProvider: 'ERROR',
+      error: `Deepgram transcription failed: ${err.message}`,
+    };
   }
 }
 
 export async function auditTranscript(fullText: string, rules: any[]) {
+  if (!fullText || !fullText.trim()) {
+    return rules.map((rule) => ({
+      ruleId: rule.id,
+      status: 'FAILED',
+      reason: 'No transcript text available to evaluate (check DEEPGRAM_API_KEY).',
+    }));
+  }
+
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (apiKey) {
     try {
@@ -63,7 +92,7 @@ export async function auditTranscript(fullText: string, rules: any[]) {
     }
   }
 
-  const lower = (fullText || '').toLowerCase();
+  const lower = fullText.toLowerCase();
   return rules.map((rule) => {
     const required = rule.required_phrase ?? rule.requiredPhrase ?? '';
     const phrase = required.toLowerCase().trim();

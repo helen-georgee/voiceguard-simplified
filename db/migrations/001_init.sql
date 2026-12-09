@@ -33,9 +33,13 @@ CREATE TABLE IF NOT EXISTS calls (
   risk_level VARCHAR(10) NOT NULL DEFAULT 'LOW' CHECK (risk_level IN ('LOW', 'MEDIUM', 'HIGH')),
   is_automatic_fail BOOLEAN NOT NULL DEFAULT FALSE,
   transcript JSONB,
+  audio_data BYTEA,
+  audio_mime VARCHAR(100),
   submitted_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE calls ADD COLUMN IF NOT EXISTS audio_data BYTEA;
+ALTER TABLE calls ADD COLUMN IF NOT EXISTS audio_mime VARCHAR(100);
 CREATE INDEX IF NOT EXISTS idx_calls_status ON calls(status);
 CREATE INDEX IF NOT EXISTS idx_calls_risk_level ON calls(risk_level);
 CREATE INDEX IF NOT EXISTS idx_calls_created_at ON calls(created_at DESC);
