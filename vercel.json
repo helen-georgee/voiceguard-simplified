@@ -1,0 +1,14 @@
+{
+  "buildCommand": "npm run build",
+  "functions": {
+    "api/**/*.ts": {
+      "includeFiles": "db/**"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/((?!api/|uploads/|js/|styles\\.css|logo\\.png|favicon\\.ico).*)",
+      "destination": "/index.html"
+    }
+  ]
+}

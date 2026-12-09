@@ -1,6 +1,5 @@
 node_modules
-.next
+dist
 .env
-api/data
 *.log
 *.tsbuildinfo

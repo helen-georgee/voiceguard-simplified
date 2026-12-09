@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { auditTranscript, calculateScore, SAMPLE_TRANSCRIPT } from '../api/services.js';
-import { sanitizeValue } from '../api/middleware/security.js';
-import { AppError, errorHandler } from '../api/middleware/error.js';
+import { createRequire } from 'node:module';
+import { ForbiddenException } from '@nestjs/common';
+
+const require = createRequire(import.meta.url);
+const { auditTranscript, calculateScore, SAMPLE_TRANSCRIPT } = require('../dist/src/common/audit.helpers');
+const { sanitizeValue } = require('../dist/src/common/security');
+const { AllExceptionsFilter } = require('../dist/src/common/http-exception.filter');
 
 test('calculateScore computes weighted score and LOW/MEDIUM/HIGH risk', () => {
   const low = calculateScore([
@@ -58,22 +62,27 @@ test('sanitizeValue strips nested HTML and script tags recursively', () => {
   assert.deepEqual(cleaned, { title: 'Hello', nested: ['World'] });
 });
 
-test('errorHandler returns structured JSON for AppError and PostgreSQL 23505', () => {
+test('AllExceptionsFilter returns structured JSON for HttpException and PostgreSQL 23505', () => {
+  const filter = new AllExceptionsFilter();
   let captured = null;
-  const res = {
-    status(code) {
-      captured = { code };
-      return this;
-    },
-    json(body) {
-      captured.body = body;
-    },
+  const host = {
+    switchToHttp: () => ({
+      getResponse: () => ({
+        status(code) {
+          captured = { code };
+          return this;
+        },
+        json(body) {
+          captured.body = body;
+        },
+      }),
+    }),
   };
 
-  errorHandler(new AppError(403, 'Forbidden', 'FORBIDDEN'), {}, res, () => {});
+  filter.catch(new ForbiddenException('Forbidden'), host);
   assert.equal(captured.code, 403);
   assert.equal(captured.body.error.code, 'FORBIDDEN');
 
-  errorHandler({ code: '23505', message: 'duplicate key' }, {}, res, () => {});
+  filter.catch({ code: '23505', message: 'duplicate key' }, host);
   assert.equal(captured.code, 409);
 });

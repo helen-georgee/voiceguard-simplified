@@ -4,11 +4,13 @@ import { PassThrough } from 'node:stream';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import bcrypt from 'bcrypt';
-import { createApp } from '../api/app.js';
+import { createRequire } from 'node:module';
 import { createInMemoryPool } from './mock-pool.js';
 
-/** Invoke an Express app in-memory without opening TCP sockets (sandbox-safe). */
-function invokeApp(app, { method = 'GET', url = '/', headers = {}, body = null } = {}) {
+const require = createRequire(import.meta.url);
+const { createNestApp } = require('../dist/src/app.factory');
+
+function invokeApp(handler, { method = 'GET', url = '/', headers = {}, body = null } = {}) {
   return new Promise((resolve, reject) => {
     const socket = new PassThrough();
     const req = new http.IncomingMessage(socket);
@@ -42,7 +44,7 @@ function invokeApp(app, { method = 'GET', url = '/', headers = {}, body = null }
       resolve({ status: res.statusCode, headers: res.getHeaders(), body: json });
     };
 
-    app.handle(req, res, (err) => {
+    handler(req, res, (err) => {
       if (err) reject(err);
     });
 
@@ -88,10 +90,11 @@ async function setupFixture(rateLimitMax = 200) {
   });
 
   const events = [];
-  const app = createApp({ pool, broadcast: (ev) => events.push(ev), rateLimitMax });
+  const nestApp = await createNestApp({ pool, broadcast: (ev) => events.push(ev), rateLimitMax });
+  const handler = nestApp.getHttpAdapter().getInstance();
 
   const loginAs = async (email) => {
-    const res = await invokeApp(app, {
+    const res = await invokeApp(handler, {
       method: 'POST',
       url: '/api/v1/auth/login',
       body: { email, password: 'Password123!' },
@@ -99,20 +102,21 @@ async function setupFixture(rateLimitMax = 200) {
     return res.body;
   };
 
-  return { app, pool, events, callId, ruleId: rule.id, loginAs };
+  return { nestApp, handler, pool, events, callId, ruleId: rule.id, loginAs };
 }
 
 test('GET /api/health returns 200 and connected db status', async () => {
-  const { app } = await setupFixture();
-  const res = await invokeApp(app, { url: '/api/health' });
+  const { nestApp, handler } = await setupFixture();
+  const res = await invokeApp(handler, { url: '/api/health' });
   assert.equal(res.status, 200);
   assert.equal(res.body.status, 'ok');
   assert.equal(res.body.db, 'connected');
+  await nestApp.close();
 });
 
 test('POST /api/v1/auth/register creates VIEWER account and returns tokens', async () => {
-  const { app } = await setupFixture();
-  const res = await invokeApp(app, {
+  const { nestApp, handler } = await setupFixture();
+  const res = await invokeApp(handler, {
     method: 'POST',
     url: '/api/v1/auth/register',
     body: { name: 'New User', email: 'new@test.ai', password: 'Password123!' },
@@ -121,40 +125,43 @@ test('POST /api/v1/auth/register creates VIEWER account and returns tokens', asy
   assert.equal(res.body.user.role, 'VIEWER');
   assert.ok(res.body.accessToken);
   assert.ok(res.body.refreshToken);
+  await nestApp.close();
 });
 
 test('POST /api/v1/auth/register rejects duplicate email and short password', async () => {
-  const { app } = await setupFixture();
-  const dup = await invokeApp(app, {
+  const { nestApp, handler } = await setupFixture();
+  const dup = await invokeApp(handler, {
     method: 'POST',
     url: '/api/v1/auth/register',
     body: { name: 'Dup', email: 'admin@test.ai', password: 'Password123!' },
   });
   assert.equal(dup.status, 409);
 
-  const shortPass = await invokeApp(app, {
+  const shortPass = await invokeApp(handler, {
     method: 'POST',
     url: '/api/v1/auth/register',
     body: { name: 'Short', email: 'short@test.ai', password: '123' },
   });
   assert.equal(shortPass.status, 400);
+  await nestApp.close();
 });
 
 test('POST /api/v1/auth/login rejects invalid credentials with 401', async () => {
-  const { app } = await setupFixture();
-  const res = await invokeApp(app, {
+  const { nestApp, handler } = await setupFixture();
+  const res = await invokeApp(handler, {
     method: 'POST',
     url: '/api/v1/auth/login',
     body: { email: 'admin@test.ai', password: 'WrongPassword!' },
   });
   assert.equal(res.status, 401);
+  await nestApp.close();
 });
 
 test('POST /api/v1/auth/refresh rotates refresh token and blocks reuse', async () => {
-  const { app, loginAs } = await setupFixture();
+  const { nestApp, handler, loginAs } = await setupFixture();
   const session = await loginAs('viewer@test.ai');
 
-  const rotated = await invokeApp(app, {
+  const rotated = await invokeApp(handler, {
     method: 'POST',
     url: '/api/v1/auth/refresh',
     body: { refreshToken: session.refreshToken },
@@ -162,26 +169,28 @@ test('POST /api/v1/auth/refresh rotates refresh token and blocks reuse', async (
   assert.equal(rotated.status, 200);
   assert.notEqual(rotated.body.refreshToken, session.refreshToken);
 
-  const reuse = await invokeApp(app, {
+  const reuse = await invokeApp(handler, {
     method: 'POST',
     url: '/api/v1/auth/refresh',
     body: { refreshToken: session.refreshToken },
   });
   assert.equal(reuse.status, 401);
+  await nestApp.close();
 });
 
 test('RBAC: unauthenticated requests to protected endpoints return 401', async () => {
-  const { app } = await setupFixture();
-  const res = await invokeApp(app, { url: '/api/v1/calls' });
+  const { nestApp, handler } = await setupFixture();
+  const res = await invokeApp(handler, { url: '/api/v1/calls' });
   assert.equal(res.status, 401);
+  await nestApp.close();
 });
 
 test('RBAC: VIEWER cannot create rules or delete calls (403)', async () => {
-  const { app, callId, loginAs } = await setupFixture();
+  const { nestApp, handler, callId, loginAs } = await setupFixture();
   const { accessToken } = await loginAs('viewer@test.ai');
   const headers = { authorization: `Bearer ${accessToken}` };
 
-  const ruleRes = await invokeApp(app, {
+  const ruleRes = await invokeApp(handler, {
     method: 'POST',
     url: '/api/v1/rules',
     headers,
@@ -189,20 +198,21 @@ test('RBAC: VIEWER cannot create rules or delete calls (403)', async () => {
   });
   assert.equal(ruleRes.status, 403);
 
-  const delRes = await invokeApp(app, {
+  const delRes = await invokeApp(handler, {
     method: 'DELETE',
     url: `/api/v1/calls/${callId}`,
     headers,
   });
   assert.equal(delRes.status, 403);
+  await nestApp.close();
 });
 
 test('RBAC: AUDITOR can override rules and add notes, but cannot manage users (403)', async () => {
-  const { app, callId, ruleId, events, loginAs } = await setupFixture();
+  const { nestApp, handler, callId, ruleId, events, loginAs } = await setupFixture();
   const { accessToken } = await loginAs('auditor@test.ai');
   const headers = { authorization: `Bearer ${accessToken}` };
 
-  const ovr = await invokeApp(app, {
+  const ovr = await invokeApp(handler, {
     method: 'POST',
     url: `/api/v1/calls/${callId}/override`,
     headers,
@@ -212,7 +222,7 @@ test('RBAC: AUDITOR can override rules and add notes, but cannot manage users (4
   assert.equal(ovr.body.score, 0);
   assert.equal(events.length, 1);
 
-  const note = await invokeApp(app, {
+  const note = await invokeApp(handler, {
     method: 'POST',
     url: `/api/v1/calls/${callId}/notes`,
     headers,
@@ -220,16 +230,17 @@ test('RBAC: AUDITOR can override rules and add notes, but cannot manage users (4
   });
   assert.equal(note.status, 201);
 
-  const usersRes = await invokeApp(app, { url: '/api/v1/users', headers });
+  const usersRes = await invokeApp(handler, { url: '/api/v1/users', headers });
   assert.equal(usersRes.status, 403);
+  await nestApp.close();
 });
 
 test('RBAC: ADMIN can create/update/delete compliance rules and delete calls', async () => {
-  const { app, callId, loginAs } = await setupFixture();
+  const { nestApp, handler, callId, loginAs } = await setupFixture();
   const { accessToken } = await loginAs('admin@test.ai');
   const headers = { authorization: `Bearer ${accessToken}` };
 
-  const created = await invokeApp(app, {
+  const created = await invokeApp(handler, {
     method: 'POST',
     url: '/api/v1/rules',
     headers,
@@ -237,7 +248,7 @@ test('RBAC: ADMIN can create/update/delete compliance rules and delete calls', a
   });
   assert.equal(created.status, 201);
 
-  const updated = await invokeApp(app, {
+  const updated = await invokeApp(handler, {
     method: 'PUT',
     url: `/api/v1/rules/${created.body.id}`,
     headers,
@@ -246,35 +257,37 @@ test('RBAC: ADMIN can create/update/delete compliance rules and delete calls', a
   assert.equal(updated.status, 200);
   assert.equal(updated.body.points, 20);
 
-  const delCall = await invokeApp(app, {
+  const delCall = await invokeApp(handler, {
     method: 'DELETE',
     url: `/api/v1/calls/${callId}`,
     headers,
   });
   assert.equal(delCall.status, 200);
+  await nestApp.close();
 });
 
 test('GET /api/v1/calls supports server-side pagination and multi-criteria filtering', async () => {
-  const { app, loginAs } = await setupFixture();
+  const { nestApp, handler, loginAs } = await setupFixture();
   const { accessToken } = await loginAs('viewer@test.ai');
   const headers = { authorization: `Bearer ${accessToken}` };
 
-  const page1 = await invokeApp(app, { url: '/api/v1/calls?page=1&limit=2', headers });
+  const page1 = await invokeApp(handler, { url: '/api/v1/calls?page=1&limit=2', headers });
   assert.equal(page1.status, 200);
   assert.equal(page1.body.items.length, 2);
   assert.equal(page1.body.total, 3);
   assert.equal(page1.body.totalPages, 2);
 
-  const highOnly = await invokeApp(app, { url: '/api/v1/calls?riskLevel=HIGH&search=Sarah', headers });
+  const highOnly = await invokeApp(handler, { url: '/api/v1/calls?riskLevel=HIGH&search=Sarah', headers });
   assert.equal(highOnly.status, 200);
   assert.equal(highOnly.body.items.length, 1);
   assert.equal(highOnly.body.items[0].agent_name, 'Sarah');
+  await nestApp.close();
 });
 
 test('Security: XSS tags are sanitized and security headers are set', async () => {
-  const { app, loginAs } = await setupFixture();
+  const { nestApp, handler, loginAs } = await setupFixture();
   const { accessToken } = await loginAs('admin@test.ai');
-  const res = await invokeApp(app, {
+  const res = await invokeApp(handler, {
     method: 'POST',
     url: '/api/v1/rules',
     headers: { authorization: `Bearer ${accessToken}` },
@@ -285,13 +298,15 @@ test('Security: XSS tags are sanitized and security headers are set', async () =
   assert.equal(res.body.required_phrase, 'hello');
   assert.equal(res.headers['x-content-type-options'], 'nosniff');
   assert.equal(res.headers['x-frame-options'], 'DENY');
+  await nestApp.close();
 });
 
 test('Security: Rate limiter returns 429 when request limit is exceeded', async () => {
-  const { app } = await setupFixture(2);
-  await invokeApp(app, { url: '/api/health' });
-  await invokeApp(app, { url: '/api/health' });
-  const third = await invokeApp(app, { url: '/api/health' });
+  const { nestApp, handler } = await setupFixture(2);
+  await invokeApp(handler, { url: '/api/health' });
+  await invokeApp(handler, { url: '/api/health' });
+  const third = await invokeApp(handler, { url: '/api/health' });
   assert.equal(third.status, 429);
   assert.equal(third.body.error.code, 'RATE_LIMITED');
+  await nestApp.close();
 });
